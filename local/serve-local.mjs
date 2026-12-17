@@ -431,7 +431,10 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 				return reply(res, 200, readFileSync(path.join(HERE, "adb-page.js"), "utf8"), "text/javascript; charset=utf-8");
 			}
 			if (url.pathname === "/adb/status") return reply(res, 200, JSON.stringify(adb?.state ?? { enabled: false }) + "\n", "application/json");
-			if (url.pathname === "/adb/config") return reply(res, 200, JSON.stringify({ port: adb?.state.port ?? 5555 }) + "\n", "application/json");
+			if (url.pathname === "/adb/config") return reply(res, 200, JSON.stringify({
+				port: adb?.state.port ?? 5555,
+				mitmPort: Number(process.env.WASMDROID_MITM_PORT ?? 8080),
+			}) + "\n", "application/json");
 			if (url.pathname === "/adb/ca") {
 				const ca = process.env.WASMDROID_MITM_CA ?? path.join(homedir(), ".mitmproxy", "mitmproxy-ca-cert.pem");
 				try { return reply(res, 200, readFileSync(ca, "utf8"), "application/x-pem-file"); }

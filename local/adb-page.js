@@ -43,12 +43,13 @@
 		mitm.type = "checkbox";
 		mitm.onchange = () => { void (async () => {
 			try {
+				const cfg = await (await fetch("/adb/config")).json();
 				if (mitm.checked) {
 					const info = await (await fetch("/adb/ca-info")).json();
 					const q = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
 					const cmd = "mkdir -p /system/etc/security/cacerts; printf %s\\\\n " + q(info.pem) +
 						" > /system/etc/security/cacerts/" + info.hash + ".0; chmod 644 /system/etc/security/cacerts/" + info.hash +
-						".0; settings put global http_proxy mitm.wasmdroid:8080";
+						".0; settings put global http_proxy mitm.wasmdroid:" + cfg.mitmPort;
 					await vm.exec("/system/bin/sh", ["-c", cmd], { user: "root" });
 				} else {
 					await vm.exec("/system/bin/sh", ["-c", "settings put global http_proxy :0"], { user: "root" });
