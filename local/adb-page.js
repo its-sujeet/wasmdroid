@@ -60,15 +60,23 @@
 		row(" MITM proxy").prepend(mitm);
 
 		const frida = document.createElement("button");
-		frida.textContent = "Frida: status";
-		frida.onclick = () => { void (async () => {
+		frida.textContent = "Frida: …";
+		const refresh = async () => {
 			try {
 				const s = await (await fetch("/adb/frida")).json();
-				if (s.running) {
-					if (confirm("Frida is running. Stop it?")) await fetch("/adb/frida", { method: "POST", body: JSON.stringify({ op: "stop" }) });
-				} else if (confirm("Start Frida (needs FRIDA_SERVER set)?")) {
-					await fetch("/adb/frida", { method: "POST", body: JSON.stringify({ op: "start" }) });
-				}
+				frida.textContent = `Frida: ${s.running ? "ON (tap to disable)" : "off (tap to enable)"}`;
+				return s.running;
+			} catch { frida.textContent = "Frida: unknown"; return false; }
+		};
+		void refresh();
+		frida.onclick = () => { void (async () => {
+			try {
+				const running = await refresh();
+				const op = running ? "stop" : "start";
+				if (!confirm(`Frida is ${running ? "on" : "off"}. ${running ? "Disable" : "Enable"} it?`)) return;
+				const r = await (await fetch("/adb/frida", { method: "POST", body: JSON.stringify({ op }) })).json();
+				console.info("wasmdroid dev: frida", op, r.out ?? r.err ?? "");
+				await refresh();
 			} catch (e) { console.error("wasmdroid dev: frida failed", e); }
 		})(); };
 		box.append(frida);
