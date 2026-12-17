@@ -19,9 +19,11 @@
 // it is loaded at the first /share/ upgrade, so local/run.mjs (no Share) needs no submodule.
 // Run alone (local.sh) it takes its settings from the environment; local/run.mjs imports serveLocal().
 import http from "node:http";
+import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { appendFileSync, createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
 import worker, { roomOf, shareRefusal } from "../worker/worker.mjs";
@@ -430,6 +432,36 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 			}
 			if (url.pathname === "/adb/status") return reply(res, 200, JSON.stringify(adb?.state ?? { enabled: false }) + "\n", "application/json");
 			if (url.pathname === "/adb/config") return reply(res, 200, JSON.stringify({ port: adb?.state.port ?? 5555 }) + "\n", "application/json");
+			if (url.pathname === "/adb/ca") {
+				const ca = process.env.WASMDROID_MITM_CA ?? path.join(homedir(), ".mitmproxy", "mitmproxy-ca-cert.pem");
+				try { return reply(res, 200, readFileSync(ca, "utf8"), "application/x-pem-file"); }
+				catch { return reply(res, 404, "", "text/plain; charset=utf-8"); }
+			}
+			if (url.pathname === "/adb/ca-info") {
+				const ca = process.env.WASMDROID_MITM_CA ?? path.join(homedir(), ".mitmproxy", "mitmproxy-ca-cert.pem");
+				try {
+					const pem = readFileSync(ca, "utf8");
+					const h = spawnSync("openssl", ["x509", "-hash", "-noout"], { input: pem, encoding: "utf8" });
+					return reply(res, 200, JSON.stringify({ pem, hash: (h.stdout ?? "").trim() }) + "\n", "application/json");
+				} catch { return reply(res, 404, "", "text/plain; charset=utf-8"); }
+			}
+			if (url.pathname === "/adb/frida") {
+				const run = (op) => spawnSync(process.execPath, [path.join(HERE, "frida.mjs"), op], { encoding: "utf8", env: process.env });
+				if (req.method === "GET") {
+					const r = run("status");
+					return reply(res, 200, JSON.stringify({ running: /^\d+$/m.test((r.stdout ?? "").trim()), out: (r.stdout ?? "").trim() }) + "\n", "application/json");
+				}
+				if (req.method === "POST") {
+					let raw = "";
+					for await (const c of req) raw += c;
+					let op = "";
+					try { op = JSON.parse(raw)?.op ?? ""; } catch {}
+					if (!["start", "stop"].includes(op)) return reply(res, 400, "bad op\n", "text/plain; charset=utf-8");
+					const r = run(op);
+					return reply(res, r.status === 0 ? 200 : 500, JSON.stringify({ op, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() }) + "\n", "application/json");
+				}
+				return reply(res, 405, "GET or POST\n", "text/plain; charset=utf-8");
+			}
 			if (url.pathname === "/session" || url.pathname.startsWith("/lineage/") || url.pathname.startsWith("/files/")) return await sendWorker(req, res, url);
 			sendStatic(req, res, url.pathname);
 		} catch (e) {
@@ -462,7 +494,10 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 		// The page's own origin, on this server's own host name (no other page, no rebound name).
 		if (!own.includes(req.headers.host ?? "")) return refuse("403 Forbidden", `host ${JSON.stringify(req.headers.host ?? null)}`);
 		if (!own.some((h) => req.headers.origin === `http://${h}`)) return refuse("403 Forbidden", `origin ${JSON.stringify(req.headers.origin ?? null)}`);
-		acceptWisp(req, socket, head, { log: relayLog });
+		acceptWisp(req, socket, head, {
+			log: relayLog,
+			mitm: { host: "mitm.wasmdroid", port: Number(process.env.WASMDROID_MITM_PORT ?? 8080) },
+		});
 	});
 
 	// Closing the HTTP server must also release the ADB listener, or a test that

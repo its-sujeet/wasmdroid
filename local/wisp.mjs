@@ -145,6 +145,23 @@ export function acceptWisp(req, socket, head, opts = {}) {
 	const connect = (id, m) => {
 		const type = m[5], port = m.readUInt16LE(6), host = m.subarray(8).toString("utf8");
 		const where = net.isIPv6(host) ? `[${host}]:${port}` : `${host}:${port}`;
+		// A dev-only alias for a proxy on this computer (the relay otherwise refuses loopback).
+		const mitm = opts.mitm;
+		if (mitm && host === mitm.host) {
+			const s = net.connect({ host: "127.0.0.1", port: mitm.port });
+			const st = { s, open: false, queue: [], used: 0 };
+			streams.set(id, st);
+			s.setNoDelay(true);
+			s.on("connect", () => {
+				log(`CONNECT ${where} (local mitm proxy)`);
+				st.open = true;
+				for (const d of st.queue.splice(0)) s.write(d);
+			});
+			s.on("data", (d) => ws.send(packet(0x02, id, d)));
+			s.on("error", (e) => { log(`${where}: ${e.code ?? e.message}`); closeStream(id, closeReason(e.code)); });
+			s.on("close", () => closeStream(id, VOLUNTARY));
+			return;
+		}
 		if (type !== 0x01 || port === 0 || !host || host.length > 255 || streams.has(id) || id === 0) {
 			log(`REFUSED ${where}: ${type !== 0x01 ? "not a TCP stream" : "invalid stream"}`);
 			return ws.send(packet(0x04, id, [INVALID]));

@@ -11,6 +11,69 @@
 	let setupDone = false;
 	let savedAfterAuth = false;
 
+	// A small dev panel: internet, MITM proxy and Frida, without a rebuild.
+	function addDevPanel(vm) {
+		if (document.getElementById("wd-dev-panel")) return;
+		const box = document.createElement("div");
+		box.id = "wd-dev-panel";
+		Object.assign(box.style, {
+			position: "fixed", right: "8px", bottom: "8px", zIndex: 2147483647,
+			background: "rgba(0,0,0,.8)", color: "#fff", padding: "8px 10px",
+			borderRadius: "8px", font: "13px system-ui", display: "grid", gap: "6px",
+		});
+		const row = (label) => {
+			const l = document.createElement("label");
+			Object.assign(l.style, { display: "flex", alignItems: "center", gap: "6px" });
+			l.append(label);
+			box.append(l);
+			return l;
+		};
+		const current = new URL(location.href);
+		const net = document.createElement("input");
+		net.type = "checkbox";
+		net.checked = current.searchParams.get("wisp") !== "0";
+		net.onchange = () => {
+			const u = new URL(location.href);
+			u.searchParams.set("wisp", net.checked ? `ws://${location.host}/wisp/` : "0");
+			location.href = u.href;
+		};
+		row(" Internet").prepend(net);
+
+		const mitm = document.createElement("input");
+		mitm.type = "checkbox";
+		mitm.onchange = () => { void (async () => {
+			try {
+				if (mitm.checked) {
+					const info = await (await fetch("/adb/ca-info")).json();
+					const q = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
+					const cmd = "mkdir -p /system/etc/security/cacerts; printf %s\\\\n " + q(info.pem) +
+						" > /system/etc/security/cacerts/" + info.hash + ".0; chmod 644 /system/etc/security/cacerts/" + info.hash +
+						".0; settings put global http_proxy mitm.wasmdroid:8080";
+					await vm.exec("/system/bin/sh", ["-c", cmd], { user: "root" });
+				} else {
+					await vm.exec("/system/bin/sh", ["-c", "settings put global http_proxy :0"], { user: "root" });
+				}
+				console.info("wasmdroid dev: MITM", mitm.checked ? "on" : "off");
+			} catch (e) { console.error("wasmdroid dev: MITM failed", e); mitm.checked = !mitm.checked; }
+		})(); };
+		row(" MITM proxy").prepend(mitm);
+
+		const frida = document.createElement("button");
+		frida.textContent = "Frida: status";
+		frida.onclick = () => { void (async () => {
+			try {
+				const s = await (await fetch("/adb/frida")).json();
+				if (s.running) {
+					if (confirm("Frida is running. Stop it?")) await fetch("/adb/frida", { method: "POST", body: JSON.stringify({ op: "stop" }) });
+				} else if (confirm("Start Frida (needs FRIDA_SERVER set)?")) {
+					await fetch("/adb/frida", { method: "POST", body: JSON.stringify({ op: "start" }) });
+				}
+			} catch (e) { console.error("wasmdroid dev: frida failed", e); }
+		})(); };
+		box.append(frida);
+		document.body.append(box);
+	}
+
 	/** Persist the one-time USB-debugging approval into the saved phone. */
 	const watchAuth = async (vm) => {
 		if (savedAfterAuth) return;
@@ -43,6 +106,7 @@
 	};
 
 	const relay = async (vm, port) => {
+		addDevPanel(vm);
 		const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/adb/`);
 		ws.binaryType = "arraybuffer";
 		const channels = new Map(); // id -> { writer, guest, pending }
