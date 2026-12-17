@@ -9,3 +9,6 @@ image/
 set/
 # local/run.mjs's downloads
 local-data/
+# working design notes (not part of the project)
+AVD-REPLACEMENT-PLAN.md
+docs/AVD-REPLACEMENT-PLAN.md

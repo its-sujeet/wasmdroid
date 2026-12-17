@@ -28,6 +28,7 @@ import worker, { roomOf, shareRefusal } from "../worker/worker.mjs";
 import { Room, STALL_MS } from "../worker/share-room.mjs";
 import { fileBucket } from "../worker/file-bucket.mjs";
 import { acceptWisp } from "./wisp.mjs";
+import { createAdbBridge } from "./adb-bridge.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const R = path.dirname(HERE);
@@ -50,6 +51,7 @@ const COOKIE_TTL = Number(process.env.COOKIE_MAX_AGE ?? 43200);
 const MARK = { "x-wasmdroid": "1" };
 const DELAY_MS = Number(process.env.DELAY_MS ?? 0);
 const READ_LOG = process.env.READ_LOG ?? "";
+// The ADB spike is on unless WASMDROID_NO_ADB=1. Its page script is injected into the served HTML.
 
 const b64u = (buf) => Buffer.from(buf).toString("base64url");
 const sign = (payload) => createHmac("sha256", COOKIE_KEY).update(payload).digest();
@@ -253,14 +255,25 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 			return res.end(req.method === "HEAD" ? undefined : status === 404 ? "not found\n" : "GET or HEAD only\n");
 		}
 		const { file, st } = hit;
+		const ext = path.extname(file);
+		let body = null;
+		if (adb && ext === ".html" && (pathname === "/" || pathname === "/index.html" || pathname === "/android.html")) {
+			let html = readFileSync(file, "utf8");
+			if (!html.includes("/adb/page.js")) {
+				const tag = '<script type="module" src="/adb/page.js"></script>';
+				html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : tag + html;
+			}
+			body = Buffer.from(html);
+		}
 		res.writeHead(200, {
-			"content-type": MIME[path.extname(file)] ?? "application/octet-stream",
-			"content-length": st.size,
+			"content-type": MIME[ext] ?? "application/octet-stream",
+			"content-length": body ? body.length : st.size,
 			"cache-control": "public, max-age=0, must-revalidate",
 			etag: `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`,
 			...base,
 		});
 		if (req.method === "HEAD") return res.end();
+		if (body) return res.end(body);
 		createReadStream(file).pipe(res);
 	}
 
@@ -361,11 +374,14 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 		reply(res, 200, JSON.stringify({ next: nextRoom, dropped }) + "\n", "application/json");
 	}
 
-	// Upgrades on /wisp/ and /share/ only; another path's is answered as a plain request (a Node without
+	// ADB spike: a local 127.0.0.1:5555 device endpoint fed by the page over /adb/.
+	const adb = process.env.WASMDROID_NO_ADB === "1" ? null : createAdbBridge({ log: (m) => relayLog?.(m) ?? console.log(m) });
+
+	// Upgrades on /wisp/, /share/ and /adb/ only; another path's is answered as a plain request (a Node without
 	// shouldUpgradeCallback sends it to the upgrade handler, which refuses it).
 	const upgrades = (req) => {
 		const p = urlOn(req, port)?.pathname;
-		return p === "/wisp/" || !!p?.startsWith("/share/");
+		return p === "/wisp/" || p === "/adb/" || !!p?.startsWith("/share/");
 	};
 	const server = http.createServer({ shouldUpgradeCallback: upgrades }, async (req, res) => {
 		res.bytesSent = 0;
@@ -403,6 +419,17 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 				return;
 			}
 			if (url.pathname.startsWith("/share/")) return await sharePlain(req, res, port);
+			if (url.pathname === "/adb/key") {
+				const key = adb?.publicKey() ?? "";
+				if (!key) return reply(res, 404, "", "text/plain; charset=utf-8");
+				return reply(res, 200, key, "text/plain; charset=utf-8");
+			}
+			if (url.pathname === "/adb/page.js") {
+				if (!adb) return reply(res, 404, "not found\n", "text/plain; charset=utf-8");
+				return reply(res, 200, readFileSync(path.join(HERE, "adb-page.js"), "utf8"), "text/javascript; charset=utf-8");
+			}
+			if (url.pathname === "/adb/status") return reply(res, 200, JSON.stringify(adb?.state ?? { enabled: false }) + "\n", "application/json");
+			if (url.pathname === "/adb/config") return reply(res, 200, JSON.stringify({ port: adb?.state.port ?? 5555 }) + "\n", "application/json");
 			if (url.pathname === "/session" || url.pathname.startsWith("/lineage/") || url.pathname.startsWith("/files/")) return await sendWorker(req, res, url);
 			sendStatic(req, res, url.pathname);
 		} catch (e) {
@@ -424,6 +451,12 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 			relayLog?.(`REFUSED a WebSocket to ${req.url}: ${why}`);
 			socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 		};
+		if (urlOn(req, port)?.pathname === "/adb/") {
+			if (!adb) return refuse("404 Not Found", "adb disabled");
+			if (!own.includes(req.headers.host ?? "")) return refuse("403 Forbidden", `host ${JSON.stringify(req.headers.host ?? null)}`);
+			if (!own.some((h) => req.headers.origin === `http://${h}`)) return refuse("403 Forbidden", `origin ${JSON.stringify(req.headers.origin ?? null)}`);
+			return adb.handleUpgrade(req, socket, head);
+		}
 		if (req.url !== "/wisp/") return refuse("404 Not Found", "not /wisp/");
 		if (stopped()) return refuse("429 Too Many Requests", "stopped");
 		// The page's own origin, on this server's own host name (no other page, no rebound name).
@@ -432,6 +465,13 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 		acceptWisp(req, socket, head, { log: relayLog });
 	});
 
+	// Closing the HTTP server must also release the ADB listener, or a test that
+	// creates a serveLocal keeps the Node process alive forever.
+	const closeServer = server.close.bind(server);
+	server.close = (...args) => {
+		adb?.close();
+		return closeServer(...args);
+	};
 	return new Promise((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(port, HOST, () => {
