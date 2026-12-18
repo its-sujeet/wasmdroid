@@ -38,18 +38,46 @@ process.on("exit", () => { try { rmSync(work, { recursive: true, force: true });
 try {
 	run(apktoolCmd, [...apktoolArgs, "d", "-f", "-o", path.join(work, "src"), apk]);
 
-	// Find the launcher activity in the decoded manifest.
-	const manifest = readFileSync(path.join(work, "src", "AndroidManifest.xml"), "utf8");
+	const roots = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"].map((d) => path.join(work, "src", d));
+
+	// Install alongside a preinstalled copy: rename the package everywhere.
+	const rename = process.env.GADGET_RENAME !== "0";
+	let manifest = readFileSync(path.join(work, "src", "AndroidManifest.xml"), "utf8");
+	if (rename) {
+		const pkg = manifest.match(/<manifest[^>]*\bpackage="([^"]+)"/)?.[1];
+		if (!pkg) throw new Error("no package in AndroidManifest.xml");
+		const next = `${pkg}.gadget`;
+		manifest = manifest.split(pkg).join(next);
+		writeFileSync(path.join(work, "src", "AndroidManifest.xml"), manifest);
+		const dotted = pkg.replace(/\./g, "/");
+		const nested = next.replace(/\./g, "/");
+		for (const d of roots) {
+			if (!existsSync(d)) continue;
+			for (const f of readdirSync(d, { recursive: true })) {
+				const p = path.join(d, String(f));
+				if (!p.endsWith(".smali")) continue;
+				const s = readFileSync(p, "utf8");
+				if (s.includes(dotted)) writeFileSync(p, s.split(dotted).join(nested));
+			}
+		}
+	}
+
 	const activities = [...manifest.matchAll(/<activity\b[^>]*android:name="([^"]+)"[^>]*(?:\/>|>([\s\S]*?)<\/activity>)/g)];
 	const launcher = activities.find((m) => /android\.intent\.action\.MAIN/.test(m[0]) && /android\.intent\.category\.LAUNCHER/.test(m[0]));
 	if (!launcher) throw new Error("could not find a MAIN/LAUNCHER activity");
 	const cls = launcher[1].startsWith(".") ? manifest.match(/<manifest[^>]*package="([^"]+)"/)?.[1] + launcher[1] : launcher[1];
-	const rel = cls.replace(/\./g, "/") + ".smali";
-	const roots = ["smali", "smali_classes2", "smali_classes3", "smali_classes4"].map((d) => path.join(work, "src", d));
-	const root = roots.find((d) => existsSync(path.join(d, rel)));
-	if (!root) throw new Error(`no smali for ${cls}`);
-
-	const smali = path.join(root, rel);
+	const target = `L${cls.replace(/\./g, "/")};`;
+	let smali = "";
+	for (const d of roots) {
+		if (!existsSync(d)) continue;
+		for (const f of readdirSync(d, { recursive: true })) {
+			const p = path.join(d, String(f));
+			if (!p.endsWith(".smali")) continue;
+			if (readFileSync(p, "utf8").includes(target)) { smali = p; break; }
+		}
+		if (smali) break;
+	}
+	if (!smali) throw new Error(`no smali for ${cls}`);
 	let src = readFileSync(smali, "utf8");
 	const marker = `const-string v0, "frida-gadget"`;
 	if (!src.includes(marker)) {
