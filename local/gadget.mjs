@@ -9,7 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, copyFileSync } from "node:fs";
 import path from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 
 const run = (cmd, args, opts = {}) => {
@@ -31,7 +31,7 @@ if (!existsSync(gadget)) {
 	process.exit(1);
 }
 
-const work = path.join(tmpdir(), `wd-gadget-${randomBytes(4).toString("hex")}`);
+const work = path.join(homedir(), "Documents", "wasamdroid", "local-data", `gadget-${randomBytes(4).toString("hex")}`);
 mkdirSync(work, { recursive: true });
 process.on("exit", () => { try { rmSync(work, { recursive: true, force: true }); } catch {} });
 
@@ -73,7 +73,9 @@ try {
 		for (const f of readdirSync(d, { recursive: true })) {
 			const p = path.join(d, String(f));
 			if (!p.endsWith(".smali")) continue;
-			if (readFileSync(p, "utf8").includes(target)) { smali = p; break; }
+			const body = readFileSync(p, "utf8");
+			const decl = body.match(/^\.class[^\n]*/m)?.[0] ?? "";
+			if (decl.includes(`L${cls.replace(/\./g, "/")};`)) { smali = p; break; }
 		}
 		if (smali) break;
 	}
@@ -81,14 +83,19 @@ try {
 	let src = readFileSync(smali, "utf8");
 	const marker = `const-string v0, "frida-gadget"`;
 	if (!src.includes(marker)) {
-		src = src.replace(/(invoke-super \{p0, p1\}, Landroid\/app\/Activity;->onCreate\(Landroid\/os\/Bundle;\)V\n)/,
+		// Works for Activity, AppCompatActivity, ComponentActivity, etc.
+		src = src.replace(/(invoke-super \{p0, p1\}, L[^;]+;->onCreate\(Landroid\/os\/Bundle;\)V\n)/,
 			`$1\n    ${marker}\n    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n`);
 		writeFileSync(smali, src);
+		console.log(`injected into ${smali}`);
 	}
 
 	const libdir = path.join(work, "src", "lib", "arm64-v8a");
 	mkdirSync(libdir, { recursive: true });
 	copyFileSync(gadget, path.join(libdir, "libfrida-gadget.so"));
+	writeFileSync(path.join(libdir, "libfrida-gadget.config.so"), JSON.stringify({
+		interaction: { type: "listen", address: "127.0.0.1", port: 27042, on_load: "resume" },
+	}));
 
 	run(apktoolCmd, [...apktoolArgs, "b", "-o", path.join(work, "unsigned.apk"), path.join(work, "src")]);
 
