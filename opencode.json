@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "mobile-mcp": {
+        "type": "local",
+        "command": ["npx", "-y", "@mobilenext/mobile-mcp@latest"],
+        "environment": {
+          "ADB_SERVER_PORT": "5038",
+          "ADB_LOCAL_TRANSPORT_MAX_PORT": "5554",
+          "MOBILEMCP_DISABLE_TELEMETRY": "1"
+        }
+      }
+    }
+  }
+}
