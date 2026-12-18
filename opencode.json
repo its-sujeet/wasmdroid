@@ -10,6 +10,15 @@
           "ADB_LOCAL_TRANSPORT_MAX_PORT": "5554",
           "MOBILEMCP_DISABLE_TELEMETRY": "1"
         }
+      },
+      "phonedriver": {
+        "type": "local",
+        "command": ["npx", "-y", "phonedriver", "mcp"],
+        "environment": {
+          "ADB_SERVER_PORT": "5038",
+          "ADB_LOCAL_TRANSPORT_MAX_PORT": "5554",
+          "PHONEDRIVER_DEVICE": "android:127.0.0.1:5555"
+        }
       }
     }
   }
