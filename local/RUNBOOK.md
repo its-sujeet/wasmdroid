@@ -7,8 +7,8 @@ own**. Nothing here needs the in-app browser.
 ## 1. Start the local stack
 ```bash
 cd ~/Documents/wasamdroid
-node local/run.mjs                      # terminal 1 — keeps running
-node local/browser.mjs                  # terminal 2 — opens Firefox on 8498
+node local/run.mjs                      # terminal 1 — serves 8497, ADB on 5555
+node local/browser.mjs                  # terminal 2 — opens Firefox on 8497
 # or: BROWSER=google-chrome node local/browser.mjs
 ```
 In the browser click **Continue** on the saved phone (already has ADB authorization).

@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process";
 
 const browser = process.env.BROWSER ?? "firefox";
-const url = process.argv[2] ?? "http://127.0.0.1:8498/?wisp=ws%3A%2F%2F127.0.0.1%3A8498%2Fwisp%2F";
+const url = process.argv[2] ?? "http://127.0.0.1:8497/?wisp=ws%3A%2F%2F127.0.0.1%3A8497%2Fwisp%2F";
 const args = browser.includes("firefox") ? ["--new-window", url] : ["--new-window", url];
 const child = spawn(browser, args, { detached: true, stdio: "ignore" });
 child.on("error", (e) => {
