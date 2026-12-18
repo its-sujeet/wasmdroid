@@ -12,7 +12,10 @@ import path from "node:path";
 const apk = path.resolve(process.argv[2] ?? "");
 if (!existsSync(apk)) { console.error(`no APK: ${apk}`); process.exit(1); }
 
-const adb = process.env.ADB ?? "adb";
+import { homedir as _homedir } from "node:os";
+import { existsSync as _exists } from "node:fs";
+const _pinnedAdb = path.join(_homedir(), ".wasmdroid", "adb");
+const adb = process.env.ADB ?? (_exists(_pinnedAdb) ? _pinnedAdb : "adb");
 const port = Number(process.env.WASMDROID_ADB_PORT ?? 5555);
 const serverPort = Number(process.env.WASMDROID_ADB_SERVER_PORT ?? 5038);
 process.env.ADB_LOCAL_TRANSPORT_MAX_PORT ??= String(Math.max(5554, port - 1));

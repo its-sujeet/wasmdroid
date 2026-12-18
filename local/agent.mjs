@@ -17,12 +17,16 @@
 //   GET  /ui                                 (uiautomator XML)
 import http from "node:http";
 import { spawnSync } from "node:child_process";
+import path from "node:path";
 import { readFileSync, existsSync } from "node:fs";
 
 const port = Number(process.env.WASMDROID_AGENT_PORT ?? 8499);
 const adbPort = Number(process.env.WASMDROID_ADB_PORT ?? 5555);
 const serverPort = Number(process.env.WASMDROID_ADB_SERVER_PORT ?? 5038);
-const adb = process.env.ADB ?? "adb";
+import { homedir as _homedir } from "node:os";
+import { existsSync as _exists } from "node:fs";
+const _pinnedAdb = path.join(_homedir(), ".wasmdroid", "adb");
+const adb = process.env.ADB ?? (_exists(_pinnedAdb) ? _pinnedAdb : "adb");
 process.env.ADB_LOCAL_TRANSPORT_MAX_PORT ??= String(Math.max(5554, adbPort - 1));
 const device = `127.0.0.1:${adbPort}`;
 

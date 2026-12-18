@@ -25,8 +25,7 @@ opencode mcp list                       # mobile-mcp + phonedriver connected
 
 ## 3. ADB
 ```bash
-export ADB=/tmp/opencode/platform-tools/adb   # or your adb
-node local/adb.mjs connect
+node local/adb.mjs connect                    # uses ~/.wasmdroid/adb automatically
 node local/adb.mjs devices -l
 node local/adb.mjs shell uname -a
 node local/adb.mjs pull /system/app/HTMLViewer/HTMLViewer.apk /tmp/t.apk

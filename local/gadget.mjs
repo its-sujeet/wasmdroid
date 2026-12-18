@@ -109,7 +109,8 @@ try {
 	console.log(`built ${out}`);
 
 	if (op === "install") {
-		const adb = process.env.ADB ?? "adb";
+		const _pinnedAdb = path.join(homedir(), ".wasmdroid", "adb");
+		const adb = process.env.ADB ?? (existsSync(_pinnedAdb) ? _pinnedAdb : "adb");
 		const port = Number(process.env.WASMDROID_ADB_PORT ?? 5555);
 		const serverPort = Number(process.env.WASMDROID_ADB_SERVER_PORT ?? 5038);
 		const d = `127.0.0.1:${port}`;

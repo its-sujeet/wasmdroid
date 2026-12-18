@@ -12,8 +12,12 @@
 //   node local/adb.mjs devices -l
 //   node local/adb.mjs install app.apk
 import { spawnSync } from "node:child_process";
+import path from "node:path";
 
-const adb = process.env.ADB ?? "adb";
+import { homedir as _homedir } from "node:os";
+import { existsSync as _exists } from "node:fs";
+const _pinnedAdb = path.join(_homedir(), ".wasmdroid", "adb");
+const adb = process.env.ADB ?? (_exists(_pinnedAdb) ? _pinnedAdb : "adb");
 const port = Number(process.env.WASMDROID_ADB_PORT ?? 5555);
 const serverPort = Number(process.env.WASMDROID_ADB_SERVER_PORT ?? 5038);
 for (const [name, n] of [["WASMDROID_ADB_PORT", port], ["WASMDROID_ADB_SERVER_PORT", serverPort]]) {
@@ -24,7 +28,13 @@ for (const [name, n] of [["WASMDROID_ADB_PORT", port], ["WASMDROID_ADB_SERVER_PO
 }
 process.env.ADB_LOCAL_TRANSPORT_MAX_PORT ??= String(Math.max(5554, port - 1));
 
-const run = (args, opts = {}) => spawnSync(adb, ["-P", String(serverPort), ...args], { stdio: "inherit", env: process.env, ...opts });
+const device = `127.0.0.1:${port}`;
+const needsDevice = new Set(["shell", "pull", "push", "install", "logcat", "exec-out", "forward", "uninstall"]);
+const run = (args, opts = {}) => spawnSync(adb, [
+	"-P", String(serverPort),
+	...(needsDevice.has(args[0]) ? ["-s", device] : []),
+	...args,
+], { stdio: "inherit", env: process.env, ...opts });
 
 let args = process.argv.slice(2);
 if (args[0] === "connect") {
