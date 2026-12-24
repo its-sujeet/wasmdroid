@@ -3,9 +3,10 @@
 // Uses a raw WebSocket client (no global WebSocket handle keeping the runner alive).
 import http from "node:http";
 import net from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -153,4 +154,31 @@ fetch(${JSON.stringify(base + "/adb/status")}, { signal: AbortSignal.timeout(200
 	const response = await fetch(base + "/adb/frida", { signal: AbortSignal.timeout(5000) });
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), { running: true, out: "123" });
+});
+
+test("page waits for Android services before connecting to adbd", async () => {
+	const timers = [];
+	let ready = false;
+	let probes = 0;
+	const vm = {
+		exec: async () => ready ? { exitCode: 0, stdout: "1\n" } : { exitCode: 1 },
+		connect: async () => {
+			probes++;
+			return { close: async () => {} };
+		},
+	};
+	runInNewContext(readFileSync(new URL("./adb-page.js", import.meta.url), "utf8"), {
+		vm,
+		fetch: async () => ({ json: async () => ({ port: 5555 }) }),
+		setTimeout: (callback) => timers.push(callback),
+		document: { getElementById: () => ({}) },
+		WebSocket: class { addEventListener() {} },
+		location: { protocol: "http:", host: "127.0.0.1:8497" },
+		setInterval: () => {},
+	});
+	await timers.shift()();
+	assert.equal(probes, 0);
+	ready = true;
+	await timers.shift()();
+	assert.equal(probes, 1);
 });

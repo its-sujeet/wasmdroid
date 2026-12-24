@@ -230,6 +230,15 @@
 			const cfg = await fetch("/adb/config").then((r) => r.json()).catch(() => ({ port: 5555 }));
 			const port = Number(cfg.port) > 0 ? Number(cfg.port) : 5555;
 			if (!setupDone) {
+				// A cold VM is exposed before Android can handle settings and adbd setup.
+				const readiness = await vm.exec("/system/bin/sh", ["-c",
+					'service check package | grep -q "Service package: found" && settings get global device_provisioned',
+				], { user: "root" });
+				if (readiness.exitCode !== 0 || !/^(?:0|1|null)$/.test(readiness.stdout?.trim() ?? "")) {
+					started = false;
+					setTimeout(tick, RETRY_MS);
+					return;
+				}
 				// Don't restart adbd when a saved session already has it listening:
 				// that would drop the developer's connection on every page reload.
 				let listening = false;
