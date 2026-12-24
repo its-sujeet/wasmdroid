@@ -19,8 +19,8 @@
 // it is loaded at the first /share/ upgrade, so local/run.mjs (no Share) needs no submodule.
 // Run alone (local.sh) it takes its settings from the environment; local/run.mjs imports serveLocal().
 import http from "node:http";
-import { spawnSync } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { execFile, spawnSync } from "node:child_process";
+import { createHmac, randomBytes, X509Certificate } from "node:crypto";
 import { appendFileSync, createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { homedir } from "node:os";
@@ -435,24 +435,34 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 				port: adb?.state.port ?? 5555,
 				mitmPort: Number(process.env.WASMDROID_MITM_PORT ?? 8080),
 			}) + "\n", "application/json");
-			if (url.pathname === "/adb/ca") {
+			if (url.pathname === "/adb/ca" || url.pathname === "/adb/ca-info") {
 				const ca = process.env.WASMDROID_MITM_CA ?? path.join(homedir(), ".mitmproxy", "mitmproxy-ca-cert.pem");
-				try { return reply(res, 200, readFileSync(ca, "utf8"), "application/x-pem-file"); }
-				catch { return reply(res, 404, "", "text/plain; charset=utf-8"); }
-			}
-			if (url.pathname === "/adb/ca-info") {
-				const ca = process.env.WASMDROID_MITM_CA ?? path.join(homedir(), ".mitmproxy", "mitmproxy-ca-cert.pem");
+				let pem;
 				try {
-					const pem = readFileSync(ca, "utf8");
-					const h = spawnSync("openssl", ["x509", "-hash", "-noout"], { input: pem, encoding: "utf8" });
-					return reply(res, 200, JSON.stringify({ pem, hash: (h.stdout ?? "").trim() }) + "\n", "application/json");
-				} catch { return reply(res, 404, "", "text/plain; charset=utf-8"); }
+					const certificate = new X509Certificate(readFileSync(ca));
+					if (!certificate.ca) throw new Error("Not a CA certificate");
+					pem = certificate.toString();
+				} catch {
+					return reply(res, 404, "", "text/plain; charset=utf-8");
+				}
+				if (url.pathname === "/adb/ca") {
+					res.writeHead(200, { "content-type": "application/x-pem-file", "cache-control": "no-store" });
+					return res.end(req.method === "HEAD" ? undefined : pem);
+				}
+				const hash = spawnSync("openssl", ["x509", "-hash", "-noout"], { input: pem, encoding: "utf8", timeout: 2000 });
+				if (hash.status !== 0) return reply(res, 500, "Could not read CA hash", "text/plain; charset=utf-8");
+				return reply(res, 200, JSON.stringify({ pem, hash: hash.stdout.trim() }) + "\n", "application/json");
 			}
 			if (url.pathname === "/adb/frida") {
-				const run = (op) => spawnSync(process.execPath, [path.join(HERE, "frida.mjs"), op], { encoding: "utf8", env: process.env });
+				// ADB traffic for this command uses the bridge in this process.
+				const run = (op) => new Promise((resolve) => {
+					execFile(process.execPath, [path.join(HERE, "frida.mjs"), op], {
+						encoding: "utf8", timeout: op === "start" ? 120_000 : 20_000,
+					}, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+				});
 				if (req.method === "GET") {
-					const r = run("status");
-					return reply(res, 200, JSON.stringify({ running: /^\d+$/m.test((r.stdout ?? "").trim()), out: (r.stdout ?? "").trim() }) + "\n", "application/json");
+					const r = await run("status");
+					return reply(res, r.error ? 503 : 200, JSON.stringify({ running: /^\d+$/m.test((r.stdout ?? "").trim()), out: (r.stdout ?? "").trim() }) + "\n", "application/json");
 				}
 				if (req.method === "POST") {
 					let raw = "";
@@ -460,8 +470,8 @@ export function serveLocal({ site, sets, image, port = 8497, bucket, relayLog } 
 					let op = "";
 					try { op = JSON.parse(raw)?.op ?? ""; } catch {}
 					if (!["start", "stop"].includes(op)) return reply(res, 400, "bad op\n", "text/plain; charset=utf-8");
-					const r = run(op);
-					return reply(res, r.status === 0 ? 200 : 500, JSON.stringify({ op, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() }) + "\n", "application/json");
+					const r = await run(op);
+					return reply(res, r.error ? 500 : 200, JSON.stringify({ op, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() }) + "\n", "application/json");
 				}
 				return reply(res, 405, "GET or POST\n", "text/plain; charset=utf-8");
 			}

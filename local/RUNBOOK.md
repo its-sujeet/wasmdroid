@@ -8,19 +8,23 @@ own**. Nothing here needs the in-app browser.
 ```bash
 cd ~/Documents/wasamdroid
 node local/run.mjs                      # terminal 1 — serves 8497, ADB on 5555
-node local/browser.mjs                  # terminal 2 — opens Firefox on 8497
-# or: BROWSER=google-chrome node local/browser.mjs
+node local/browser.mjs                  # terminal 2 — opens Chrome on 8497
+# or: BROWSER=chromium node local/browser.mjs
 ```
-In the browser click **Continue** on the saved phone (already has ADB authorization).
-Keep that window open — the ADB WebSocket lives there.
+Open a new phone or click **Continue** to restore a saved phone. On first ADB
+connection, approve the USB debugging prompt in the guest. Keep the browser
+window open while using ADB.
 
 ## 2. Fast checks (no device needed)
+
+Use `node local/wasmdroid.mjs start --server-only` to start without opening a browser.
+Use `node local/wasmdroid.mjs test --server-only` to run the unit and HTTP checks without a guest.
 ```bash
-node --test local/*.test.mjs            # 8/8
-curl -s localhost:8498/adb/config
-curl -s localhost:8498/adb/status
-curl -s localhost:8498/adb/frida
-opencode mcp list                       # mobile-mcp + phonedriver connected
+node --test local/*.test.mjs
+curl -s localhost:8497/adb/config
+curl -s localhost:8497/adb/status
+curl -s localhost:8497/adb/frida
+opencode mcp list                       # inspect configured MCP servers
 ```
 
 ## 3. ADB
@@ -29,14 +33,28 @@ node local/adb.mjs connect                    # uses ~/.wasmdroid/adb automatica
 node local/adb.mjs devices -l
 node local/adb.mjs shell uname -a
 node local/adb.mjs pull /system/app/HTMLViewer/HTMLViewer.apk /tmp/t.apk
-node local/adb.mjs install -r /tmp/t.apk
+node local/install.mjs /tmp/t.apk
 node local/adb.mjs logcat -d -t 5
 ```
 
 ## 4. Internet / MITM / Frida toggles
-The dev panel is in the page (bottom-right):
-- **Internet** → `?wisp=ws://127.0.0.1:8498/wisp/`; guest `curl https://example.com` → 200.
-- **MITM**: start `mitmdump -p 18080` first, then tick the checkbox. Off sets proxy to `:0`.
+The dev panel is at the bottom right.
+
+- **Internet** switches between the local Wisp relay and offline mode.
+- **HTTPS debugging proxy** uses a local mitmproxy instance. Start it with
+  `mitmweb --listen-host 127.0.0.1 --listen-port 8080 --web-host 127.0.0.1`.
+  Set `WASMDROID_MITM_PORT` to the proxy port before starting wasmdroid if
+  8080 is already occupied. If mitmproxy uses a separate config directory, set
+  `WASMDROID_MITM_CA` to its `mitmproxy-ca-cert.pem`.
+- Use **Download proxy CA**, then transfer the certificate to the Android guest
+  with **Add files**. Install it as a user CA in the disposable guest's Android
+  security settings. For an app you own, allow the user CA in the app's
+  debug-only Network Security Configuration. Add
+  `<certificates src="user" overridePins="false"/>` within the debug trust anchors.
+  [Android’s debug CA guide](https://developer.android.com/privacy-and-security/security-config#debug-overrides)
+- Enable **HTTPS debugging proxy**, make a request from the debug app, and
+  inspect its request and response in mitmweb. Disable the switch to clear
+  the Android proxy, then remove the user CA in Android settings when finished.
 - **Frida**: `node local/frida.mjs start|stop|status`. Off by default at every boot.
   Host tools: `frida-ps -H 127.0.0.1:27042` (explicit port required).
 

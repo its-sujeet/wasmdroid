@@ -147,7 +147,7 @@ export function acceptWisp(req, socket, head, opts = {}) {
 		const where = net.isIPv6(host) ? `[${host}]:${port}` : `${host}:${port}`;
 		// A dev-only alias for a proxy on this computer (the relay otherwise refuses loopback).
 		const mitm = opts.mitm;
-		if (mitm && host === mitm.host) {
+		if (mitm && type === 1 && host === mitm.host && port === mitm.port) {
 			const s = net.connect({ host: "127.0.0.1", port: mitm.port });
 			const st = { s, open: false, queue: [], used: 0 };
 			streams.set(id, st);

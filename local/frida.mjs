@@ -21,7 +21,7 @@ const port = Number(process.env.WASMDROID_ADB_PORT ?? 5555);
 const serverPort = Number(process.env.WASMDROID_ADB_SERVER_PORT ?? 5038);
 process.env.ADB_LOCAL_TRANSPORT_MAX_PORT ??= String(Math.max(5554, port - 1));
 const device = `127.0.0.1:${port}`;
-const run = (args, opts = {}) => spawnSync(adb, ["-P", String(serverPort), ...args], { encoding: "utf8", env: process.env, ...opts });
+const run = (args, opts = {}) => spawnSync(adb, ["-P", String(serverPort), ...args], { encoding: "utf8", timeout: 15_000, env: process.env, ...opts });
 const guest = (cmd) => run(["-s", device, "shell", cmd]);
 const pid = () => (guest("pidof frida-server.bin || pidof frida-server").stdout ?? "").trim();
 
@@ -46,8 +46,8 @@ if (op === "start") {
 	// init expects a foreground process; frida-server -D would daemonize and get restarted.
 	const bin = "/data/local/tmp/frida-server.bin";
 	const tmp = "/data/local/tmp/frida-server";
-	let r = run(["-s", device, "push", src, bin]);
-	if (r.status !== 0) { console.error(r.stderr ?? "push failed"); process.exit(1); }
+	let r = run(["-s", device, "push", src, bin], { timeout: 90_000 });
+	if (r.status !== 0) { console.error(r.error?.message || r.stderr || "push failed"); process.exit(1); }
 	// init has no ART env; frida-server needs BOOTCLASSPATH and DEX2OATBOOTCLASSPATH.
 	const bcp = (guest("echo $BOOTCLASSPATH").stdout ?? "").trim();
 	const d2o = (guest("echo $DEX2OATBOOTCLASSPATH").stdout ?? "").trim();

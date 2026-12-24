@@ -3,10 +3,14 @@
 // Uses a raw WebSocket client (no global WebSocket handle keeping the runner alive).
 import http from "node:http";
 import net from "node:net";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAdbBridge } from "./adb-bridge.mjs";
+import { serveLocal } from "./serve-local.mjs";
 
 const frame = (payload, opcode = 2) => {
 	const n = payload.length;
@@ -124,4 +128,29 @@ test("clients are multiplexed over one page socket and isolated", async (t) => {
 	await new Promise((r) => setTimeout(r, 50));
 	assert.equal(bridge.state.clients, 1);
 	b.destroy();
+});
+
+test("Frida status leaves the local server available to the ADB command", async (t) => {
+	const dir = mkdtempSync(path.join(tmpdir(), "wasmdroid-adb-status-"));
+	const savedEnv = { ADB: process.env.ADB, WASMDROID_NO_ADB: process.env.WASMDROID_NO_ADB };
+	t.after(() => {
+		for (const [key, value] of Object.entries(savedEnv)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		rmSync(dir, { recursive: true, force: true });
+	});
+	process.env.WASMDROID_NO_ADB = "1";
+	const server = await serveLocal({ site: dir, sets: dir, image: path.join(dir, "none.erofs"), port: 0 });
+	t.after(() => new Promise((resolve) => server.close(resolve)));
+	const base = `http://127.0.0.1:${server.address().port}`;
+	process.env.ADB = path.join(dir, "adb");
+	writeFileSync(process.env.ADB, `#!/usr/bin/env node
+fetch(${JSON.stringify(base + "/adb/status")}, { signal: AbortSignal.timeout(2000) })
+	.then((response) => { if (response.ok) console.log(123); });
+`, { mode: 0o700 });
+
+	const response = await fetch(base + "/adb/frida", { signal: AbortSignal.timeout(5000) });
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), { running: true, out: "123" });
 });

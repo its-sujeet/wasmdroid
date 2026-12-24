@@ -26,7 +26,7 @@ const { serveLocal } = await import("./serve-local.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(path.dirname(HERE), "local-data");
-const PORT = 8497; // the page is built with ws://127.0.0.1:8497/wisp/ as its relay
+const PORT = Number(process.env.PORT ?? 8497);
 const release = JSON.parse(readFileSync(path.join(HERE, "release.json"), "utf8"));
 
 let args;

@@ -41,23 +41,53 @@
 
 		const mitm = document.createElement("input");
 		mitm.type = "checkbox";
-		mitm.onchange = () => { void (async () => {
+		mitm.disabled = true;
+		const ca = document.createElement("a");
+		ca.href = "/adb/ca";
+		ca.download = "wasmdroid-proxy-ca.crt";
+		ca.textContent = "Download proxy CA";
+		ca.style.color = "inherit";
+		const proxyStatus = document.createElement("span");
+		proxyStatus.setAttribute("role", "status");
+		const execProxy = async (command) => {
+			const result = await vm.exec("/system/bin/sh", ["-c", command], { user: "root" });
+			if (result.exitCode !== 0) throw new Error(result.stderr?.trim() || "Android proxy setting failed");
+			return result.stdout?.trim();
+		};
+		const initProxy = async () => {
 			try {
-				const cfg = await (await fetch("/adb/config")).json();
-				if (mitm.checked) {
-					const info = await (await fetch("/adb/ca-info")).json();
-					const q = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
-					const cmd = "mkdir -p /system/etc/security/cacerts; printf %s\\\\n " + q(info.pem) +
-						" > /system/etc/security/cacerts/" + info.hash + ".0; chmod 644 /system/etc/security/cacerts/" + info.hash +
-						".0; settings put global http_proxy mitm.wasmdroid:" + cfg.mitmPort;
-					await vm.exec("/system/bin/sh", ["-c", cmd], { user: "root" });
-				} else {
-					await vm.exec("/system/bin/sh", ["-c", "settings put global http_proxy :0"], { user: "root" });
-				}
-				console.info("wasmdroid dev: MITM", mitm.checked ? "on" : "off");
-			} catch (e) { console.error("wasmdroid dev: MITM failed", e); mitm.checked = !mitm.checked; }
-		})(); };
-		row(" MITM proxy").prepend(mitm);
+				const response = await fetch("/adb/config");
+				if (!response.ok) throw new Error("Could not load proxy configuration");
+				const { mitmPort } = await response.json();
+				if (!Number.isInteger(mitmPort) || mitmPort < 1 || mitmPort > 65535) throw new Error("Invalid proxy port");
+				const proxy = `mitm.wasmdroid:${mitmPort}`;
+				mitm.checked = (await execProxy("settings get global http_proxy")) === proxy;
+				mitm.onchange = async () => {
+					const enabled = mitm.checked;
+					mitm.disabled = true;
+					try {
+						if (enabled && !(await fetch("/adb/ca", { method: "HEAD" })).ok) {
+							throw new Error("Start the local proxy and configure its CA first");
+						}
+						const target = enabled ? proxy : ":0";
+						await execProxy(`settings put global http_proxy ${target}`);
+						if ((await execProxy("settings get global http_proxy")) !== target) throw new Error("Proxy setting did not take effect");
+						proxyStatus.textContent = enabled ? "Proxy on. Trust its CA in your test app." : "Proxy off";
+					} catch (error) {
+						mitm.checked = !enabled;
+						proxyStatus.textContent = error.message;
+					} finally {
+						mitm.disabled = false;
+					}
+				};
+				mitm.disabled = false;
+			} catch (error) {
+				proxyStatus.textContent = error.message;
+			}
+		};
+		row(" HTTPS debugging proxy").prepend(mitm);
+		box.append(ca, proxyStatus);
+		void initProxy();
 
 		const frida = document.createElement("button");
 		frida.textContent = "Frida: …";
