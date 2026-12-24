@@ -11,6 +11,26 @@ For the wasmdroid mascot, where it is modelled on the Android robot: The Android
 
 Android 15, 16 and 17 (LineageOS 22.2, 23.2 and 24) running entirely in a browser tab: https://wasmdroid.dev
 
+## Local developer preview
+
+The local stack provides a browser-based Android device with ADB, APK installation,
+a loopback agent API, and optional HTTPS debugging. See the [developer runbook](local/RUNBOOK.md)
+for setup and certificate trust instructions.
+
+**Verified on the cached Android 17 release**
+
+- Android boot, standard USB debugging approval, ADB shell, package listing, APK installation, and a 60-second ADB connection test.
+- Agent API health, package listing, screenshots, UI hierarchy, and logcat. OpenCode connected to both MCP servers, and Mobile MCP discovered the live guest.
+- Android proxy enable and disable. On a controlled HTTPS request, Android rejected the untrusted proxy and accepted it after the client explicitly trusted the proxy CA. Mitmproxy showed the decrypted response.
+- All 81 Node tests passed, the Go relay tests passed, and all six relay binaries matched their pinned checksums. The v10 staging build passed assembly and HTTP checks.
+
+**Before a public release**
+
+- Validate a fresh v10 boot in a new browser profile. The staging guest reached Android’s launcher, but the display stayed black and fresh ADB authorization did not complete.
+- Stage and verify the release snapshot sets and Android images for each advertised version. Live developer testing so far covered Android 17.
+- Verify PhoneDriver actions against the live guest. Frida was verified off by default, and live attachment remains open.
+- Rebuild with the public deployment configuration and smoke-test the deployed site.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/page-dark.png">
